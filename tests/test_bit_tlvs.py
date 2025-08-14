@@ -22,6 +22,7 @@ from braille_quant.io.bit import (
     decode_calib_stats_v1,
     encode_results_v1,
     decode_results_v1,
+    verify_hmac_v1,
 )
 
 
@@ -109,6 +110,42 @@ class TestBITTLVs(unittest.TestCase):
                 self.assertEqual(st['dim'], d)
                 found_stats=True
         self.assertTrue(found_res and found_stats)
+
+    def test_hmac_sign_and_verify(self):
+        d = 16
+        mu = np.random.default_rng(123).standard_normal(d).astype(np.float32)
+        cfg = ConfigV1(space_id='s', model_id='m', pi_id='p', dim=d, kind=int(Kind.MU16), delta_q16=1024)
+        key = os.urandom(32)
+        pr = pack_mu16(mu, cfg, hmac_key=key)
+        self.assertTrue(verify_hmac_v1(pr.blob, key))
+        # Tamper payload: flip a byte
+        blob = bytearray(pr.blob)
+        if len(blob) > 20:
+            blob[-3] ^= 0xFF
+        self.assertFalse(verify_hmac_v1(bytes(blob), key))
+
+    def test_verify_cli_hmac(self):
+        d = 12
+        mu = np.random.default_rng(7).standard_normal(d).astype(np.float32)
+        cfg = ConfigV1(space_id='sp', model_id='mo', pi_id='pi', dim=d, kind=int(Kind.MU16), delta_q16=1024)
+        key = os.urandom(32)
+        pr = pack_mu16(mu, cfg, hmac_key=key)
+        p = self.tmp / 'signed.bit'
+        p.write_bytes(pr.blob)
+        key_hex = key.hex()
+        cmd = [sys.executable, 'tools/verify_bit.py', str(p), '--hmac_key_hex', key_hex]
+        env = os.environ.copy(); env['PYTHONPATH'] = '.'
+        r = subprocess.run(cmd, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True, env=env)
+        self.assertEqual(r.returncode, 0, msg=r.stderr)
+        out = json.loads(r.stdout.strip())
+        self.assertTrue(out.get('crc_ok'))
+        self.assertTrue(out.get('hmac_ok'))
+        # Wrong key
+        bad = os.urandom(32).hex()
+        r2 = subprocess.run([sys.executable, 'tools/verify_bit.py', str(p), '--hmac_key_hex', bad], stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True, env=env)
+        self.assertEqual(r2.returncode, 0, msg=r2.stderr)
+        out2 = json.loads(r2.stdout.strip())
+        self.assertFalse(out2.get('hmac_ok'))
 
 
 if __name__ == '__main__':
