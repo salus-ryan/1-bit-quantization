@@ -1,0 +1,17 @@
+.venv/
+__pycache__/
+*.pyc
+.pytest_cache/
+.DS_Store
+
+# Outputs and artifacts
+out/
+out_braille_tokens/
+*.bit
+*.npy
+*.jsonl
+results_*.json
+
+# IDE
+.vscode/
+.idea/
